@@ -152,6 +152,7 @@
     display:inline-block;font-size:11px;padding:0 6px;border-radius:5px;margin-left:6px;
     background:#e8f5ec;color:var(--ok);vertical-align:1px;
   }
+  .tag.warn{background:#fdf1e7;color:var(--warn)}
   .empty{text-align:center;color:var(--muted);padding:34px 0;margin:0;font-size:13.5px}
 
   /* ---------- 状态栏 ---------- */
@@ -347,7 +348,12 @@
 
     <div class="unit-admin">
       <div class="unit-admin-title">单位列表</div>
-      <p class="desc" style="margin:0 0 8px">一行一个，改完写回仓库，所有人都能选到。默认单位排第一。</p>
+      <p class="desc" style="margin:0 0 8px">
+        一行一个单位，改完写回仓库，所有人都能选到。默认单位排第一。<br>
+        想识别「有人自己接了小路由器」，在名字后面加网段和网关，用空格隔开：<br>
+        <b style="color:#1d2433">湖州农垦 192.168.110.0/24 192.168.110.1</b><br>
+        不写网段就只当名字用，不做校验。
+      </p>
       <textarea id="unitsInput" rows="5" spellcheck="false" placeholder="湖州农垦"></textarea>
       <div class="actions" style="margin-top:10px">
         <button class="btn ghost mini" id="btnSaveUnits">保存单位列表</button>
@@ -417,13 +423,15 @@
   var LS_UNIT = 'ipPanel.unit';
 
   var state = {
-    records: [],      // [{unit,ip,user,dept,note,mac,host,by,updated}]
+    records: [],      // [{unit,ip,user,dept,note,mac,host,gw,by,updated}]
     units: CFG.units.slice(),
+    unitMeta: {},     // {单位名: {cidr:'192.168.110.0/24', gw:'192.168.110.1'}}
     sha: null,
     token: '',
     currentIp: '',
     currentMac: '',
     currentHost: '',
+    currentGw: '',
     unit: '',
     editingKey: null, // 正在编辑的原始记录（unit|ip）
     loading: false
@@ -516,13 +524,67 @@
     return list.filter(function (r) { return r.unit === state.unit && r.ip === ip; })[0] || null;
   }
   function normalizeUnits(raw) {
-    var out = CFG.units.slice();
+    var names = [], meta = {};
     var src = (raw && Array.isArray(raw.units)) ? raw.units : [];
+
+    function add(name, cidr, gw) {
+      name = String(name || '').trim();
+      if (!name) return;
+      if (names.indexOf(name) < 0) names.push(name);
+      cidr = String(cidr || '').trim();
+      gw = String(gw || '').trim();
+      if (cidr || gw) meta[name] = { cidr: cidr, gw: gw };
+    }
+
+    // 页面里写死的默认单位先占位（保持顺序）
+    CFG.units.forEach(function (u) { add(u); });
     src.forEach(function (u) {
-      u = String(u == null ? '' : u).trim();
-      if (u && out.indexOf(u) < 0) out.push(u);
+      if (typeof u === 'string') add(u);
+      else if (u && typeof u === 'object') add(u.name || u.unit, u.cidr || u.net || u.network, u.gw || u.gateway);
     });
-    return out;
+    return { names: names, meta: meta };
+  }
+
+  // "192.168.110.0/24" → {base, mask}
+  function parseCidr(s) {
+    var m = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(String(s || '').trim());
+    if (!m || !isIPv4(m[1])) return null;
+    var bits = parseInt(m[2], 10);
+    if (!(bits >= 0 && bits <= 32)) return null;
+    var ip = ip2int(m[1]);
+    var mask = bits === 0 ? 0 : (0xFFFFFFFF << (32 - bits)) >>> 0;
+    return { base: (ip & mask) >>> 0, mask: mask, bits: bits };
+  }
+  function ip2int(ip) {
+    var p = String(ip).split('.');
+    return ((parseInt(p[0], 10) << 24) | (parseInt(p[1], 10) << 16) | (parseInt(p[2], 10) << 8) | parseInt(p[3], 10)) >>> 0;
+  }
+  function ipInCidr(ip, cidr) {
+    var c = parseCidr(cidr);
+    if (!c || !isIPv4(ip)) return false;
+    return ((ip2int(ip) & c.mask) >>> 0) === c.base;
+  }
+  // 这个单位配了网段吗、这个 IP 在不在里面
+  function unitNetInfo(unitName) {
+    var m = state.unitMeta[unitName];
+    if (!m || !m.cidr) return null;
+    var c = parseCidr(m.cidr);
+    if (!c) return null;
+    return { cidr: m.cidr, gw: m.gw || '', bits: c.bits };
+  }
+  function isOutOfNet(ip, unitName) {
+    var n = unitNetInfo(unitName);
+    if (!n || !isIPv4(ip)) return false;
+    return !ipInCidr(ip, n.cidr);
+  }
+  // 在提示文案后面追加"网段外"警告（不改已有内容，只说多这一条）
+  function appendNetWarn(el, ip, unitName) {
+    if (!el || !isOutOfNet(ip, unitName)) return;
+    var n = unitNetInfo(unitName);
+    el.className = 'hint warn';
+    el.textContent += ' ⚠ ' + ip + ' 不在「' + unitName + '」的网段 ' + n.cidr + ' 内' +
+      (state.currentGw ? '（本机默认网关 ' + state.currentGw + '）' : '') +
+      '，多半是自己接了小路由器。建议把路由器改成 AP/中继模式再登记，否则这个 IP 定位不到真实位置。';
   }
   function normalize(raw) {
     var list = [];
@@ -547,16 +609,22 @@
         note: String(r.note || r.remark || r['备注'] || '').trim(),
         mac: normMac(r.mac || r.MAC || r['MAC地址'] || ''),
         host: String(r.host || r.hostname || r['主机名'] || '').trim(),
+        gw: isIPv4(String(r.gw || r.gateway || r['默认网关'] || '').trim()) ? String(r.gw || r.gateway || r['默认网关']).trim() : '',
         by: String(r.by || r['修改人'] || '').trim(),
         updated: String(r.updated || r.time || '').trim()
       };
     });
   }
   function pack(records) {
+    var units = state.units.map(function (name) {
+      var m = state.unitMeta[name];
+      if (m && (m.cidr || m.gw)) return { name: name, cidr: m.cidr || '', gw: m.gw || '' };
+      return name;
+    });
     return JSON.stringify({
-      schema: 1,
+      schema: 2,
       updated: isoNow(),
-      units: state.units,
+      units: units,
       records: records
     }, null, 2) + '\n';
   }
@@ -672,9 +740,10 @@
       );
       var attrs = ' data-unit="' + escapeHtml(r.unit) + '" data-ip="' + escapeHtml(r.ip) + '"';
       var none = '<span style="color:#b0b8c7">—</span>';
+      var outTag = isOutOfNet(r.ip, r.unit) ? '<span class="tag warn" title="不在本单位网段内，可能接了二级路由">网段外</span>' : '';
       html += '<tr class="' + (mine ? 'mine' : '') + '"' + attrs + '>' +
         '<td class="unit"><span class="u">' + escapeHtml(r.unit) + '</span></td>' +
-        '<td class="ip">' + escapeHtml(r.ip) + (mine ? '<span class="tag">本机</span>' : '') + '</td>' +
+        '<td class="ip">' + escapeHtml(r.ip) + (mine ? '<span class="tag">本机</span>' : '') + outTag + '</td>' +
         '<td class="usr">' + (escapeHtml(r.user) || none) + '</td>' +
         '<td>' + (escapeHtml(r.dept) || none) + '</td>' +
         '<td class="hm">' + (escapeHtml(r.host) || none) +
@@ -717,9 +786,18 @@
     filter.value = (keep && state.units.indexOf(keep) >= 0) ? keep : '';
 
     state.unit = sel.value;
-    // 设置里的单位编辑框跟着刷新（正在输入时不动）
+    // 设置里的单位编辑框跟着刷新（正在输入时不动）；有网段/网关的写成 "名字 网段 网关"
     var ta = $('unitsInput');
-    if (document.activeElement !== ta) ta.value = state.units.join('\n');
+    if (document.activeElement !== ta) ta.value = unitsToText();
+  }
+
+  // 单位 → 文本（名字 [网段] [网关]），给设置里的编辑框用
+  function unitsToText() {
+    return state.units.map(function (u) {
+      var m = state.unitMeta[u];
+      if (!m || (!m.cidr && !m.gw)) return u;
+      return u + '  ' + (m.cidr || '') + '  ' + (m.gw || '');
+    }).join('\n');
   }
 
   function renderStatus(ok, err) {
@@ -746,13 +824,15 @@
 
   // ================= 本机 IP / MAC / 主机名 =================
   function machineFromQuery() {
-    var out = { ip: '', mac: '', host: '' };
+    var out = { ip: '', mac: '', host: '', gw: '' };
     try {
       var q = new URLSearchParams(location.search);
       var ip = q.get('ip');
       if (ip && isIPv4(ip.trim())) out.ip = ip.trim();
       out.mac = normMac(q.get('mac') || '');
       out.host = String(q.get('host') || '').trim().slice(0, 40);
+      var gw = String(q.get('gw') || '').trim();
+      if (isIPv4(gw)) out.gw = gw;
     } catch (e) { /* ignore */ }
     if (!out.ip) {
       try {
@@ -829,6 +909,8 @@
         $('hostInput').value = state.currentHost || '';
       }
     }
+    // 网段校验（接二级路由最常见的样子：IP 跑到 192.168.0.x 之类）
+    appendNetWarn(hint, ip, state.unit);
     render();
   }
 
@@ -836,6 +918,7 @@
     var q = machineFromQuery();
     state.currentMac = q.mac || '';
     state.currentHost = q.host || '';
+    state.currentGw = q.gw || '';
     if (!state.currentHost) state.currentHost = localStorage.getItem('ipPanel.host') || '';
     else localStorage.setItem('ipPanel.host', state.currentHost);
     if (q.ip) { localStorage.setItem(LS_LASTIP, q.ip); return setIp(q.ip, 'query'); }
@@ -855,7 +938,9 @@
     if (!silent) $('syncText').textContent = '读取中…';
     return readFile().then(function (cur) {
       state.sha = cur.sha;
-      state.units = normalizeUnits(cur.data);
+      var nu = normalizeUnits(cur.data);
+      state.units = nu.names;
+      state.unitMeta = nu.meta;
       state.records = sorted(normalize(cur.data));
       renderUnits();
       render();
@@ -880,6 +965,7 @@
           $('ipHint').textContent = '这个 IP 现在登记的是「' + byIp.user + '」' +
             (byIp.mac ? '（MAC ' + byIp.mac + '）' : '') + '，与本机不同。确认要接管就点「登记 / 更新」。';
         }
+        appendNetWarn($('ipHint'), state.currentIp, state.unit);
       }
     }).catch(function (err) {
       renderStatus(false, true);
@@ -904,6 +990,8 @@
     if (!isIPv4(ip)) { setMsg('IP 格式不对，示例：192.168.1.100', 'err'); $('ipInput').focus(); return; }
     if (macRaw && !mac) { setMsg('MAC 格式不对，示例：A4-B1-C1-12-34-56（也可以留空）', 'err'); $('macInput').focus(); return; }
     if (!user) { setMsg('请填写使用人姓名', 'err'); $('userInput').focus(); return; }
+    // 网段外只提示，不拦：确实有人需要临时登记
+    var outOfNet = isOutOfNet(ip, unit);
     if (!state.token) {
       setMsg('还没有配置写入令牌，点右上角「设置」填入后才能保存', 'err');
       openSettings();
@@ -948,18 +1036,18 @@
       list = list.map(function (r) {
         if (r.unit === unit && r.ip === ip) {
           hit = true;
-          return { unit: unit, ip: ip, user: user, dept: dept, note: note, mac: mac, host: host, by: user, updated: stamp };
+          return { unit: unit, ip: ip, user: user, dept: dept, note: note, mac: mac, host: host, gw: state.currentGw || '', by: user, updated: stamp };
         }
         return r;
       });
-      if (!hit) list.push({ unit: unit, ip: ip, user: user, dept: dept, note: note, mac: mac, host: host, by: user, updated: stamp });
+      if (!hit) list.push({ unit: unit, ip: ip, user: user, dept: dept, note: note, mac: mac, host: host, gw: state.currentGw || '', by: user, updated: stamp });
       return sorted(list);
     }, '[' + user + '] 登记 ' + unit + ' / ' + ip + (mac ? '（' + mac + '）' : '') + (moved ? '，原 ' + moved.ip : '')).then(function () {
       btn.disabled = false;
       state.editingKey = null;
       $('btnCancelEdit').style.display = 'none';
-      setMsg('已保存', 'ok');
-      toast('已保存：' + unit + ' / ' + ip + ' → ' + user);
+      setMsg(outOfNet ? '已保存，但该 IP 不在本单位网段内' : '已保存', 'ok');
+      toast('已保存：' + unit + ' / ' + ip + ' → ' + user + (outOfNet ? '（网段外，注意核对）' : ''));
       localStorage.setItem(LS_LASTIP, ip);
       localStorage.setItem(LS_UNIT, unit);
       loadAll(false);
@@ -1038,9 +1126,9 @@
 
   function exportCsv() {
     if (!state.records.length) { toast('没有数据可导出'); return; }
-    var rows = [['单位', 'IP', '使用人', '部门', '主机名', 'MAC地址', '备注', '更新时间', '最后修改人']];
+    var rows = [['单位', 'IP', '使用人', '部门', '主机名', 'MAC地址', '默认网关', '网段', '备注', '更新时间', '最后修改人']];
     sorted(state.records).forEach(function (r) {
-      rows.push([r.unit, r.ip, r.user, r.dept, r.host, r.mac, r.note, r.updated, r.by]);
+      rows.push([r.unit, r.ip, r.user, r.dept, r.host, r.mac, r.gw || '', isOutOfNet(r.ip, r.unit) ? '网段外' : '', r.note, r.updated, r.by]);
     });
     var csv = rows.map(function (r) {
       return r.map(function (c) { return '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"'; }).join(',');
@@ -1063,18 +1151,21 @@
     'set "PAGE_URL=https://fncl957.github.io/ip-panel/"',
     'set "IP="',
     'set "MAC="',
+    'set "GW="',
     'set "HOST=%COMPUTERNAME%"',
     'set "TMPF=%TEMP%\\ipmac_%RANDOM%.txt"',
-    'powershell -NoProfile -ExecutionPolicy Bypass -Command "$n=Get-WmiObject Win32_NetworkAdapterConfiguration -Filter \x27IPEnabled=True\x27; $a=$n|Where-Object{$_.DefaultIPGateway -and $_.IPAddress}|Select-Object -First 1; if(-not $a){$a=$n|Where-Object{$_.IPAddress -and ($_.IPAddress[0] -notlike \x27169.254.*\x27)}|Select-Object -First 1}; if($a){[Console]::WriteLine($a.IPAddress[0]+\x27|\x27+$a.MACAddress)}" > "%TMPF%" 2>nul',
+    'powershell -NoProfile -ExecutionPolicy Bypass -Command "$n=Get-WmiObject Win32_NetworkAdapterConfiguration -Filter \x27IPEnabled=True\x27; $a=$n|Where-Object{$_.DefaultIPGateway -and $_.IPAddress}|Select-Object -First 1; if(-not $a){$a=$n|Where-Object{$_.IPAddress -and ($_.IPAddress[0] -notlike \x27169.254.*\x27)}|Select-Object -First 1}; if($a){$gw=\x27\x27; if($a.DefaultIPGateway){$gw=$a.DefaultIPGateway[0]}; [Console]::WriteLine($a.IPAddress[0]+\x27|\x27+$a.MACAddress+\x27|\x27+$gw)}" > "%TMPF%" 2>nul',
     'if exist "%TMPF%" (',
-    '  for /f "usebackq tokens=1,2 delims=|" %%a in ("%TMPF%") do (',
+    '  for /f "usebackq tokens=1,2,3 delims=|" %%a in ("%TMPF%") do (',
     '    set "IP=%%a"',
     '    set "MAC=%%b"',
+    '    set "GW=%%c"',
     '  )',
     '  del "%TMPF%" >nul 2>&1',
     ')',
     'if defined IP set "IP=!IP: =!"',
     'if defined MAC set "MAC=!MAC: =!"',
+    'if defined GW set "GW=!GW: =!"',
     'if not defined IP (',
     '  for /f "tokens=2 delims=:" %%a in (\x27ipconfig ^| findstr /c:"IPv4"\x27) do (',
     '    if not defined IP (',
@@ -1089,7 +1180,7 @@
     '  echo  Could not detect the local IP automatically.',
     '  set /p "IP=Type it here (e.g. 192.168.1.100) and press Enter: "',
     ')',
-    'set "URL=!PAGE_URL!?ip=!IP!&mac=!MAC!&host=!HOST!"',
+    'set "URL=!PAGE_URL!?ip=!IP!&mac=!MAC!&host=!HOST!&gw=!GW!"',
     '',
     'rem --dry prints the URL only and does not open a browser (for testing)',
     'if /i "%~1"=="--dry" (',
@@ -1157,9 +1248,11 @@
     '  MAC=$(ifconfig "$IFACE" 2>/dev/null | awk \'/ether/{print $2; exit}\')',
     'fi',
     'MAC=$(echo "$MAC" | tr \'a-f\' \'A-F\' | tr \':\' \'-\')',
+    'GW=$(ip route show default dev "$IFACE" 2>/dev/null | awk \'{print $3; exit}\')',
+    'if [ -z "$GW" ] && ! command -v ip >/dev/null 2>&1; then GW=$(netstat -rn 2>/dev/null | awk \'/^default/{print $2; exit}\'); fi   # macOS only',
     'HOST=$(hostname 2>/dev/null)',
     '',
-    'URL="${PAGE_URL}?ip=${IP}&mac=${MAC}&host=${HOST}"',
+    'URL="${PAGE_URL}?ip=${IP}&mac=${MAC}&host=${HOST}&gw=${GW}"',
     '',
     'if [ "$1" = "--dry" ]; then',
     '  echo "$URL"',
@@ -1169,6 +1262,7 @@
     'echo "interface : $IFACE"',
     'echo "IP        : $IP"',
     'echo "MAC       : $MAC"',
+    'echo "gateway   : $GW"',
     'echo "hostname  : $HOST"',
     'echo "URL       : $URL"',
     'echo ""',
@@ -1217,21 +1311,35 @@
 
   function saveUnits() {
     if (!state.token) { toast('写入令牌缺失，请联系管理员更新页面', true); return; }
-    var raw = ($('unitsInput').value || '').split(/[\r\n,，、;；]+/);
-    var uniq = [];
-    raw.forEach(function (u) {
-      u = String(u || '').trim();
-      if (u && uniq.indexOf(u) < 0) uniq.push(u);
+    // 一行一个单位，可写成：名称  网段  网关
+    var lines = ($('unitsInput').value || '').split(/[\r\n]+/);
+    var uniq = [], meta = {}, bad = [];
+    lines.forEach(function (line) {
+      line = String(line || '').replace(/[,，、;；]/g, ' ').trim();
+      if (!line) return;
+      var p = line.split(/\s+/);
+      var name = p[0];
+      var cidr = p[1] || '';
+      var gw = p[2] || '';
+      if (cidr && !parseCidr(cidr)) { bad.push(name + ' 的网段'); return; }
+      if (gw && !isIPv4(gw)) { bad.push(name + ' 的网关'); return; }
+      if (uniq.indexOf(name) < 0) uniq.push(name);
+      if (cidr || gw) meta[name] = { cidr: cidr, gw: gw };
     });
+    if (bad.length) { toast('格式不对：' + bad.join('、') + '。示例：湖州农垦 192.168.110.0/24 192.168.110.1', true); return; }
     if (!uniq.length) { toast('至少保留一个单位', true); return; }
 
     // 已被记录使用的单位不能悄悄消失，否则那些记录就没法在筛选里选到
     var used = {};
     state.records.forEach(function (r) { used[r.unit] = 1; });
     var back = Object.keys(used).filter(function (u) { return uniq.indexOf(u) < 0; });
-    back.forEach(function (u) { uniq.push(u); });
+    back.forEach(function (u) {
+      uniq.push(u);
+      if (state.unitMeta[u]) meta[u] = state.unitMeta[u];
+    });
 
     state.units = uniq;
+    state.unitMeta = meta;
     state.unit = uniq[0];
     mutate(function (list) { return sorted(list); }, '更新单位列表').then(function () {
       toast(back.length ? ('已保存，仍有记录的单位保留：' + back.join('、')) : '单位列表已保存');
@@ -1255,6 +1363,7 @@
         $('ipHint').textContent = rec
           ? ('该 IP 在「' + state.unit + '」已登记为「' + rec.user + '」。')
           : ('该 IP 在「' + state.unit + '」还没有登记，填写使用人后点「登记 / 更新」。');
+        appendNetWarn($('ipHint'), ip, state.unit);
       }
     }
     render();
@@ -1305,6 +1414,7 @@
         $('ipHint').textContent = rec
           ? ('该 IP 在「' + state.unit + '」已登记为「' + rec.user + '」。')
           : ('该 IP 在「' + state.unit + '」还没有登记，填写使用人后点「登记 / 更新」。');
+        appendNetWarn($('ipHint'), ip, state.unit);
       }
       render();
     });

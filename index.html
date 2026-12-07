@@ -374,16 +374,17 @@
     </p>
 
     <div class="helper-step">
-      <div class="helper-h">方式一：下载一个小工具（推荐，以后一直能用）</div>
-      <p class="desc">下载后双击运行，它会自动读出本机 IP、MAC 和主机名，然后重新打开本页并自动填好。</p>
-      <button class="btn primary" id="btnDlBat">下载 获取本机IP并打开登记页.bat</button>
-      <p class="helper-tip" id="dlTip">提示：Chrome 可能提示「不安全的下载」，点「保留」即可。</p>
+      <div class="helper-h">方式一：Windows 脚本（.bat）</div>
+      <p class="desc">下载后双击运行，自动读出本机 IP、MAC 和主机名，再打开已填好的本页。</p>
+      <button class="btn primary" id="btnDlBat">下载 Windows 脚本</button>
+      <p class="helper-tip" id="dlTip">Chrome 若提示「不常下载、可能有害」，点「保留」即可。</p>
     </div>
 
     <div class="helper-step">
-      <div class="helper-h">方式二：复制一行命令（不想下文件时用）</div>
-      <p class="desc">按 <b>Win + R</b>，输入 <b>powershell</b> 回车，粘贴这条命令再回车，会打开已填好 IP 的本页。</p>
-      <button class="btn ghost" id="btnCopyCmd">复制命令</button>
+      <div class="helper-h">方式二：Linux 脚本（.sh）</div>
+      <p class="desc">下载后在该文件所在目录执行 <b>bash open-ip-panel.sh</b>；有图形界面会自动打开浏览器，没有就打印出完整地址，复制到浏览器打开即可。</p>
+      <button class="btn primary" id="btnDlSh">下载 Linux 脚本</button>
+      <p class="helper-tip" id="dlTipSh">Linux 服务器没有浏览器时，直接执行：<b>curl -O https://fncl957.github.io/ip-panel/open-ip-panel.sh &amp;&amp; bash open-ip-panel.sh</b></p>
     </div>
 
     <div class="actions">
@@ -1053,8 +1054,6 @@
   }
 
   // ================= 取 IP 助手 =================
-  var PAGE_URL_FOR_HELPER = 'https://fncl957.github.io/ip-panel/';
-
   // 注意：内容全部英文，写出来是纯 ASCII，GBK / UTF-8 下都不会乱码
   // 用数组拼而不是模板字符串，保证 IE / 老浏览器不报语法错
   var BAT_LINES = [
@@ -1113,37 +1112,87 @@
     a.download = '获取本机IP并打开登记页.bat';
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
-    if ($('dlTip')) $('dlTip').textContent = '已开始下载。到浏览器的「下载」文件夹双击它即可；若提示不安全，点「保留」。';
-    toast('已下载，双击运行就会自动带上 IP');
+    if ($('dlTip')) $('dlTip').textContent = '已开始下载。到「下载」文件夹双击它即可；Chrome 若提示可能有害，点「保留」。';
+    toast('已下载 Windows 脚本，双击运行即可');
   }
 
-  function helperCmd() {
-    return 'powershell -NoProfile -ExecutionPolicy Bypass -Command ' +
-      '"$n=Get-WmiObject Win32_NetworkAdapterConfiguration -Filter \'IPEnabled=True\'; ' +
-      '$c=$n|Where-Object{$_.DefaultIPGateway -and $_.IPAddress}|Select-Object -First 1; ' +
-      'if(-not $c){$c=$n|Where-Object{$_.IPAddress}|Select-Object -First 1}; ' +
-      'if(-not $c){Write-Host \'No network adapter found\'; exit}; ' +
-      'Start-Process (\'' + PAGE_URL_FOR_HELPER + '?ip=\'+$c.IPAddress[0]+\'&mac=\'+$c.MACAddress+\'&host=\'+$env:COMPUTERNAME)"';
-  }
+  // ---------- Linux 脚本（纯 ASCII，LF 换行）----------
+  var SH_LINES = [
+    '#!/usr/bin/env bash',
+    '# IP Panel - local IP helper (Linux / macOS)',
+    '# usage: bash open-ip-panel.sh    (add --dry to just print the URL)',
+    'PAGE_URL="https://fncl957.github.io/ip-panel/"',
+    '',
+    '# 1) find the interface that is actually used for outbound traffic',
+    'IFACE=$(ip route get 1.1.1.1 2>/dev/null | awk \'{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}\')',
+    'if [ -z "$IFACE" ]; then',
+    '  IFACE=$(ip -4 route show default 2>/dev/null | awk \'{print $5; exit}\')',
+    'fi',
+    'if [ -z "$IFACE" ]; then',
+    '  IFACE=$(route -n get default 2>/dev/null | awk \'/interface:/{print $2}\')   # macOS fallback',
+    'fi',
+    'if [ -z "$IFACE" ]; then',
+    '  echo "Could not detect the network interface. Type it (e.g. eth0):"',
+    '  read -r IFACE',
+    'fi',
+    '',
+    '# 2) read IPv4 + MAC of that interface',
+    'IP=$(ip -4 addr show dev "$IFACE" 2>/dev/null | awk \'/inet /{sub(/\\/.*/,"",$2); print $2; exit}\')',
+    'if [ -z "$IP" ]; then',
+    '  IP=$(ifconfig "$IFACE" 2>/dev/null | awk \'/inet /{print $2; exit}\' | sed \'s/addr://\')',
+    'fi',
+    '',
+    '# 2b) 169.254 link-local means no DHCP: take the first normal IPv4 instead',
+    'case "$IP" in',
+    '  169.254.*|"")',
+    '    ALT=$(ip -4 -o addr show scope global 2>/dev/null | awk \x27$4 !~ /^169\\.254\\./ {sub(/\\/.*/,"",$4); print $2, $4; exit}\x27)',
+    '    if [ -n "$ALT" ]; then',
+    '      IFACE=$(echo "$ALT" | awk \x27{print $1}\x27)',
+    '      IP=$(echo "$ALT" | awk \x27{print $2}\x27)',
+    '    fi',
+    '    ;;',
+    'esac',
+    'MAC=$(ip link show dev "$IFACE" 2>/dev/null | awk \'/link\\/ether/{print $2; exit}\')',
+    'if [ -z "$MAC" ]; then',
+    '  MAC=$(ifconfig "$IFACE" 2>/dev/null | awk \'/ether/{print $2; exit}\')',
+    'fi',
+    'MAC=$(echo "$MAC" | tr \'a-f\' \'A-F\' | tr \':\' \'-\')',
+    'HOST=$(hostname 2>/dev/null)',
+    '',
+    'URL="${PAGE_URL}?ip=${IP}&mac=${MAC}&host=${HOST}"',
+    '',
+    'if [ "$1" = "--dry" ]; then',
+    '  echo "$URL"',
+    '  exit 0',
+    'fi',
+    '',
+    'echo "interface : $IFACE"',
+    'echo "IP        : $IP"',
+    'echo "MAC       : $MAC"',
+    'echo "hostname  : $HOST"',
+    'echo "URL       : $URL"',
+    'echo ""',
+    '',
+    'if [ -n "$DISPLAY$WAYLAND_DISPLAY" ]; then',
+    '  if command -v xdg-open >/dev/null 2>&1; then xdg-open "$URL" >/dev/null 2>&1 & exit 0; fi',
+    '  if command -v gio >/dev/null 2>&1; then gio open "$URL" >/dev/null 2>&1 & exit 0; fi',
+    '  if command -v open >/dev/null 2>&1; then open "$URL" >/dev/null 2>&1 & exit 0; fi',
+    'fi',
+    '',
+    'echo "No GUI browser here. Open the URL above in a browser to finish."',
+    ''
+  ];
+  var SH_TEXT = SH_LINES.join('\n');
 
-  function copyHelperCmd() {
-    var cmd = helperCmd();
-    function done() { toast('命令已复制，到 PowerShell 里粘贴回车即可'); }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(cmd).then(done, function () { fallbackCopy(cmd, done); });
-    } else {
-      fallbackCopy(cmd, done);
-    }
-  }
-  function fallbackCopy(text, cb) {
-    var ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand('copy'); cb(); } catch (e) { toast('复制失败，请手动选择命令文本', true); }
-    document.body.removeChild(ta);
+  function downloadSh() {
+    var blob = new Blob([SH_TEXT], { type: 'application/octet-stream' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'open-ip-panel.sh';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
+    if ($('dlTipSh')) $('dlTipSh').textContent = '已开始下载 open-ip-panel.sh。上传到 Linux 后执行：bash open-ip-panel.sh（不需要 chmod）。';
+    toast('已下载 Linux 脚本');
   }
 
   // ================= 设置 =================
@@ -1235,7 +1284,7 @@
     $('btnCloseHelper').addEventListener('click', function () { $('helperOverlay').classList.remove('show'); });
     $('helperOverlay').addEventListener('click', function (e) { if (e.target === $('helperOverlay')) $('helperOverlay').classList.remove('show'); });
     $('btnDlBat').addEventListener('click', downloadBat);
-    $('btnCopyCmd').addEventListener('click', copyHelperCmd);
+    $('btnDlSh').addEventListener('click', downloadSh);
     $('btnCloseSettings').addEventListener('click', closeSettings);
     $('btnSaveUnits').addEventListener('click', saveUnits);
     // 令牌相关控件已隐藏；保留绑定以防将来临时放开

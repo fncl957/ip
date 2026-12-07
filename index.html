@@ -205,6 +205,13 @@
   #toast.show{opacity:1;transform:translate(-50%,0)}
   #toast.err{background:#b42318}
 
+  /* ---------- 取 IP 助手 ---------- */
+  .helper-step{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:12px 0;background:#fafbfe}
+  .helper-h{font-weight:600;margin-bottom:6px;font-size:14.5px}
+  .helper-step .desc{margin:0 0 10px}
+  .helper-step .btn{width:auto}
+  .helper-tip{font-size:12.5px;color:var(--muted);margin:8px 0 0}
+
   @media (max-width:640px){
     .topbar-inner{padding:12px 14px;gap:8px}
     .title{min-width:0}
@@ -231,6 +238,7 @@
       <h1>IP 使用人登记</h1>
       <span class="sub">ip_information.json · fncl957/hyrz_v3.0</span>
     </div>
+    <button class="btn ghost" id="btnHelper">取 IP 助手</button>
     <button class="btn ghost" id="btnRefresh">刷新</button>
     <button class="btn ghost" id="btnSettings">设置</button>
   </div>
@@ -325,35 +333,64 @@
 
 <div class="overlay" id="overlay">
   <div class="dialog">
-    <h3>写入令牌</h3>
-    <p class="desc">
-      令牌已经内置在页面里，<b>打开就能直接登记，不用再配置</b>。这一项只在需要换成别的令牌时才用；
-      这里填写的令牌只保存在这台电脑的浏览器里。
-    </p>
-    <input id="tokenInput" type="password" placeholder="留空即使用内置令牌" autocomplete="off" spellcheck="false">
-    <div class="switch">
-      <input type="checkbox" id="rememberToken" style="width:auto">
-      <label for="rememberToken" style="cursor:pointer">在这台电脑记住令牌</label>
+    <h3>设置</h3>
+
+    <!-- 令牌区已隐藏：内置令牌足够用，避免误改导致写入失败。需要换令牌时改 CFG.token 或临时删掉本块的 hidden -->
+    <div id="tokenBlock" hidden>
+      <p class="desc">令牌已经内置在页面里，打开就能登记，不用配置。</p>
+      <input id="tokenInput" type="password" placeholder="留空即使用内置令牌" autocomplete="off" spellcheck="false">
+      <div class="switch">
+        <input type="checkbox" id="rememberToken" style="width:auto">
+        <label for="rememberToken" style="cursor:pointer">在这台电脑记住令牌</label>
+      </div>
     </div>
 
     <div class="unit-admin">
       <div class="unit-admin-title">单位列表</div>
       <p class="desc" style="margin:0 0 8px">一行一个，改完写回仓库，所有人都能选到。默认单位排第一。</p>
-      <textarea id="unitsInput" rows="4" spellcheck="false" placeholder="湖州农垦"></textarea>
+      <textarea id="unitsInput" rows="5" spellcheck="false" placeholder="湖州农垦"></textarea>
       <div class="actions" style="margin-top:10px">
         <button class="btn ghost mini" id="btnSaveUnits">保存单位列表</button>
       </div>
     </div>
 
     <div class="actions">
-      <button class="btn ghost left" id="btnClearToken">清除令牌</button>
-      <button class="btn ghost" id="btnCloseSettings">关闭</button>
-      <button class="btn primary" id="btnSaveToken">保存</button>
+      <button class="btn ghost left" id="btnClearToken" style="display:none">清除令牌</button>
+      <button class="btn primary" id="btnCloseSettings">关闭</button>
+      <button class="btn primary" id="btnSaveToken" style="display:none">保存</button>
     </div>
   </div>
 </div>
 
 <div id="toast"></div>
+
+<div class="overlay" id="helperOverlay">
+  <div class="dialog">
+    <h3>取本机 IP 和 MAC</h3>
+    <p class="desc">
+      浏览器有安全限制，网页自己读不到真实内网 IP（只会拿到一串
+      <b>xxxx.local</b> 的假名），网页也没办法直接运行电脑上的程序。
+      所以要让「本机」自己把 IP 报给页面，下面两种方式效果一样，任选一种。
+    </p>
+
+    <div class="helper-step">
+      <div class="helper-h">方式一：下载一个小工具（推荐，以后一直能用）</div>
+      <p class="desc">下载后双击运行，它会自动读出本机 IP、MAC 和主机名，然后重新打开本页并自动填好。</p>
+      <button class="btn primary" id="btnDlBat">下载 获取本机IP并打开登记页.bat</button>
+      <p class="helper-tip" id="dlTip">提示：Chrome 可能提示「不安全的下载」，点「保留」即可。</p>
+    </div>
+
+    <div class="helper-step">
+      <div class="helper-h">方式二：复制一行命令（不想下文件时用）</div>
+      <p class="desc">按 <b>Win + R</b>，输入 <b>powershell</b> 回车，粘贴这条命令再回车，会打开已填好 IP 的本页。</p>
+      <button class="btn ghost" id="btnCopyCmd">复制命令</button>
+    </div>
+
+    <div class="actions">
+      <button class="btn primary" id="btnCloseHelper">关闭</button>
+    </div>
+  </div>
+</div>
 
 
 <script>
@@ -688,9 +725,7 @@
     var dot = $('dotNet');
     dot.className = 'dot' + (ok ? '' : (err ? ' err' : ' off'));
     $('syncText').textContent = ok ? ('已同步 · ' + nowText()) : (err ? '读取失败' : '未同步');
-    $('permText').textContent = state.token
-      ? (state.token === CFG.token ? '写入：内置令牌（可直接登记）' : '写入：已配置令牌')
-      : '写入：只读（点右上角「设置」）';
+    $('permText').textContent = state.token ? '写入：已就绪' : '写入：只读';
   }
 
   function fillFormFrom(rec, keepMachine) {
@@ -931,7 +966,13 @@
       btn.disabled = false;
       var msg = err.message || String(err);
       if (err.status === 401 || err.status === 403) {
-        setMsg('令牌无效或没有该仓库的写权限（需勾选 projects）', 'err');
+        // 本机残留过别的令牌：自动恢复成内置令牌，让用户再点一次即可
+        if (healToken()) {
+          setMsg('本机保存过旧令牌导致失败，已自动恢复为内置令牌，请再点一次「登记 / 更新」', 'err');
+          toast('已恢复为内置令牌，请再点一次', true);
+          return;
+        }
+        setMsg('页面内置令牌已失效或没有写权限，请联系管理员更新页面', 'err');
       } else if (err.status === 400 || err.status === 409) {
         setMsg('保存冲突，请再点一次「登记 / 更新」', 'err');
       } else {
@@ -942,7 +983,7 @@
   }
 
   function doDelete(unit, ip) {
-    if (!state.token) { toast('需要先配置写入令牌', true); openSettings(); return; }
+    if (!state.token) { toast('写入令牌缺失，请联系管理员更新页面', true); return; }
     var key = unit + '|' + ip;
     var rec = state.records.filter(function (r) { return recordKey(r) === key; })[0] || { ip: ip, user: '' };
     if (!confirm('确定删除「' + unit + '」下 ' + ip + (rec.user ? '（' + rec.user + '）' : '') + ' 的登记？')) return;
@@ -1011,33 +1052,122 @@
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
   }
 
+  // ================= 取 IP 助手 =================
+  var PAGE_URL_FOR_HELPER = 'https://fncl957.github.io/ip-panel/';
+
+  // 注意：内容全部英文，写出来是纯 ASCII，GBK / UTF-8 下都不会乱码
+  // 用数组拼而不是模板字符串，保证 IE / 老浏览器不报语法错
+  var BAT_LINES = [
+    '@echo off',
+    'setlocal enabledelayedexpansion',
+    'title IP Panel - local IP helper',
+    'set "PAGE_URL=https://fncl957.github.io/ip-panel/"',
+    'set "IP="',
+    'set "MAC="',
+    'set "HOST=%COMPUTERNAME%"',
+    'set "TMPF=%TEMP%\\ipmac_%RANDOM%.txt"',
+    'powershell -NoProfile -ExecutionPolicy Bypass -Command "$n=Get-WmiObject Win32_NetworkAdapterConfiguration -Filter \x27IPEnabled=True\x27; $a=$n|Where-Object{$_.DefaultIPGateway -and $_.IPAddress}|Select-Object -First 1; if(-not $a){$a=$n|Where-Object{$_.IPAddress -and ($_.IPAddress[0] -notlike \x27169.254.*\x27)}|Select-Object -First 1}; if($a){[Console]::WriteLine($a.IPAddress[0]+\x27|\x27+$a.MACAddress)}" > "%TMPF%" 2>nul',
+    'if exist "%TMPF%" (',
+    '  for /f "usebackq tokens=1,2 delims=|" %%a in ("%TMPF%") do (',
+    '    set "IP=%%a"',
+    '    set "MAC=%%b"',
+    '  )',
+    '  del "%TMPF%" >nul 2>&1',
+    ')',
+    'if defined IP set "IP=!IP: =!"',
+    'if defined MAC set "MAC=!MAC: =!"',
+    'if not defined IP (',
+    '  for /f "tokens=2 delims=:" %%a in (\x27ipconfig ^| findstr /c:"IPv4"\x27) do (',
+    '    if not defined IP (',
+    '      set "T=%%a"',
+    '      set "T=!T: =!"',
+    '      set "IP=!T!"',
+    '    )',
+    '  )',
+    ')',
+    'if not defined IP (',
+    '  echo.',
+    '  echo  Could not detect the local IP automatically.',
+    '  set /p "IP=Type it here (e.g. 192.168.1.100) and press Enter: "',
+    ')',
+    'set "URL=!PAGE_URL!?ip=!IP!&mac=!MAC!&host=!HOST!"',
+    '',
+    'rem --dry prints the URL only and does not open a browser (for testing)',
+    'if /i "%~1"=="--dry" (',
+    '  echo "!URL!"',
+    '  endlocal',
+    '  exit /b 0',
+    ')',
+    '',
+    'start "" "!URL!"',
+    'endlocal',
+    ''
+  ];
+  var BAT_TEXT = BAT_LINES.join('\r\n');
+
+  function downloadBat() {
+    var text = BAT_TEXT.replace(/\r?\n/g, '\r\n');
+    var blob = new Blob([text], { type: 'application/octet-stream' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = '获取本机IP并打开登记页.bat';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
+    if ($('dlTip')) $('dlTip').textContent = '已开始下载。到浏览器的「下载」文件夹双击它即可；若提示不安全，点「保留」。';
+    toast('已下载，双击运行就会自动带上 IP');
+  }
+
+  function helperCmd() {
+    return 'powershell -NoProfile -ExecutionPolicy Bypass -Command ' +
+      '"$n=Get-WmiObject Win32_NetworkAdapterConfiguration -Filter \'IPEnabled=True\'; ' +
+      '$c=$n|Where-Object{$_.DefaultIPGateway -and $_.IPAddress}|Select-Object -First 1; ' +
+      'if(-not $c){$c=$n|Where-Object{$_.IPAddress}|Select-Object -First 1}; ' +
+      'if(-not $c){Write-Host \'No network adapter found\'; exit}; ' +
+      'Start-Process (\'' + PAGE_URL_FOR_HELPER + '?ip=\'+$c.IPAddress[0]+\'&mac=\'+$c.MACAddress+\'&host=\'+$env:COMPUTERNAME)"';
+  }
+
+  function copyHelperCmd() {
+    var cmd = helperCmd();
+    function done() { toast('命令已复制，到 PowerShell 里粘贴回车即可'); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(cmd).then(done, function () { fallbackCopy(cmd, done); });
+    } else {
+      fallbackCopy(cmd, done);
+    }
+  }
+  function fallbackCopy(text, cb) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); cb(); } catch (e) { toast('复制失败，请手动选择命令文本', true); }
+    document.body.removeChild(ta);
+  }
+
   // ================= 设置 =================
   function openSettings() {
-    $('tokenInput').value = state.token || '';
-    $('rememberToken').checked = localStorage.getItem(LS_REMEMBER) !== '0';
+    // 令牌区默认隐藏，只用来管单位
+    if ($('tokenBlock')) $('tokenBlock').hidden = true;
     $('unitsInput').value = state.units.join('\n');
     $('overlay').classList.add('show');
-    setTimeout(function () { $('tokenInput').focus(); }, 60);
   }
   function closeSettings() { $('overlay').classList.remove('show'); }
-  function saveToken() {
-    var t = ($('tokenInput').value || '').trim();
-    state.token = t;
-    if ($('rememberToken').checked) {
-      localStorage.setItem(LS_TOKEN, t);
-      localStorage.setItem(LS_REMEMBER, '1');
-    } else {
-      localStorage.removeItem(LS_TOKEN);
-      localStorage.setItem(LS_REMEMBER, '0');
-    }
+
+  // 本机如果残留了错误令牌（以前手动填过），会导致写入 401。自动回落到内置令牌，避免"登记不了"
+  function healToken() {
+    var saved = localStorage.getItem(LS_TOKEN);
+    if (saved === null || saved === '') return false;
+    if (saved === CFG.token) return false;
+    localStorage.removeItem(LS_TOKEN);
+    state.token = CFG.token || '';
     renderStatus(true, false);
-    closeSettings();
-    toast(t ? '令牌已保存，可以登记了' : '已清空令牌');
-    loadAll(true);
+    return true;
   }
 
   function saveUnits() {
-    if (!state.token) { toast('保存单位列表需要先配置写入令牌', true); $('tokenInput').focus(); return; }
+    if (!state.token) { toast('写入令牌缺失，请联系管理员更新页面', true); return; }
     var raw = ($('unitsInput').value || '').split(/[\r\n,，、;；]+/);
     var uniq = [];
     raw.forEach(function (u) {
@@ -1090,7 +1220,7 @@
         if (ip) { setIp(ip, 'webrtc'); localStorage.setItem(LS_LASTIP, ip); }
         else {
           $('ipHint').className = 'hint warn';
-          $('ipHint').textContent = '浏览器安全策略不允许网页读取真实内网 IP（会返回 xxx.local）。请手动填写，或双击「获取本机IP并打开.bat」自动带上 IP 打开本页。';
+          $('ipHint').textContent = '浏览器不让网页读取真实内网 IP。点右上角「取 IP 助手」下载一个小工具，双击运行就会自动带上 IP 和 MAC。';
         }
       });
     });
@@ -1101,21 +1231,19 @@
     $('unitFilter').addEventListener('change', render);
     $('unitSelect').addEventListener('change', onUnitChange);
     $('btnSettings').addEventListener('click', openSettings);
+    $('btnHelper').addEventListener('click', function () { $('helperOverlay').classList.add('show'); });
+    $('btnCloseHelper').addEventListener('click', function () { $('helperOverlay').classList.remove('show'); });
+    $('helperOverlay').addEventListener('click', function (e) { if (e.target === $('helperOverlay')) $('helperOverlay').classList.remove('show'); });
+    $('btnDlBat').addEventListener('click', downloadBat);
+    $('btnCopyCmd').addEventListener('click', copyHelperCmd);
     $('btnCloseSettings').addEventListener('click', closeSettings);
-    $('btnSaveToken').addEventListener('click', saveToken);
     $('btnSaveUnits').addEventListener('click', saveUnits);
-    $('btnClearToken').addEventListener('click', function () {
-      $('tokenInput').value = '';
-      state.token = '';
-      localStorage.removeItem(LS_TOKEN);
-      renderStatus(true, false);
-      toast('已清除令牌');
-    });
-    $('overlay').addEventListener('click', function (e) { if (e.target === $('overlay')) closeSettings(); });
-    $('tokenInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveToken(); });
+    // 令牌相关控件已隐藏；保留绑定以防将来临时放开
+    if ($('btnSaveToken')) $('btnSaveToken').addEventListener('click', function () { closeSettings(); });
+    if ($('overlay')) $('overlay').addEventListener('click', function (e) { if (e.target === $('overlay')) closeSettings(); });
 
-    ['ipInput', 'userInput', 'deptInput', 'noteInput'].forEach(function (id) {
-      $(id).addEventListener('keydown', function (e) { if (e.key === 'Enter') doSave(); });
+    ['ipInput', 'userInput', 'deptInput', 'noteInput', 'hostInput', 'macInput'].forEach(function (id) {
+      if ($(id)) $(id).addEventListener('keydown', function (e) { if (e.key === 'Enter') doSave(); });
     });
     $('ipInput').addEventListener('blur', function () {
       var ip = ($('ipInput').value || '').trim();
@@ -1145,9 +1273,10 @@
   }
 
   function init() {
-    // 令牌优先级：本机显式设置过就用本机的（存空字符串=主动改成只读），否则用页面内置的
+    // 令牌一律用页面内置的；本机若残留过别的令牌（以前手动填的），直接丢掉
     var saved = localStorage.getItem(LS_TOKEN);
-    state.token = (saved === null) ? (CFG.token || '') : saved;
+    if (saved && saved !== CFG.token) localStorage.removeItem(LS_TOKEN);
+    state.token = CFG.token || '';
     var lastUnit = localStorage.getItem(LS_UNIT);
     if (lastUnit && state.units.indexOf(lastUnit) >= 0) state.unit = lastUnit;
     bind();

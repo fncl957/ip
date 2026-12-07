@@ -349,12 +349,12 @@
     <div class="unit-admin">
       <div class="unit-admin-title">单位列表</div>
       <p class="desc" style="margin:0 0 8px">
-        一行一个单位，改完写回仓库，所有人都能选到。默认单位排第一。<br>
+        一行一个单位，改完写回仓库，所有人都能选到。单位可以随便改名、删除、加新的。<br>
         想识别「有人自己接了小路由器」，在名字后面加网段和网关，用空格隔开：<br>
-        <b style="color:#1d2433">湖州农垦 192.168.110.0/24 192.168.110.1</b><br>
+        <b style="color:#1d2433">城东厂区 192.168.3.0/24 192.168.3.254</b><br>
         不写网段就只当名字用，不做校验。
       </p>
-      <textarea id="unitsInput" rows="5" spellcheck="false" placeholder="湖州农垦"></textarea>
+      <textarea id="unitsInput" rows="5" spellcheck="false" placeholder="湖州农垦&#10;交通集团  192.168.3.0/24  192.168.3.254"></textarea>
       <div class="actions" style="margin-top:10px">
         <button class="btn ghost mini" id="btnSaveUnits">保存单位列表</button>
       </div>
@@ -525,7 +525,10 @@
   }
   function normalizeUnits(raw) {
     var names = [], meta = {};
-    var src = (raw && Array.isArray(raw.units)) ? raw.units : [];
+    // 文件里已经有 units 字段就完全以文件为准：默认单位也能改名、删除、改网段。
+    // 只有从没见过 units 字段（第一次用）才拿页面内置的默认单位兜底。
+    var hasList = !!(raw && Array.isArray(raw.units));
+    var src = hasList ? raw.units : [];
 
     function add(name, cidr, gw) {
       name = String(name || '').trim();
@@ -536,12 +539,14 @@
       if (cidr || gw) meta[name] = { cidr: cidr, gw: gw };
     }
 
-    // 页面里写死的默认单位先占位（保持顺序）
-    CFG.units.forEach(function (u) { add(u); });
+    // 页面里写死的默认单位：仅在文件里还没有单位列表时占位（保持顺序）
+    if (!hasList) CFG.units.forEach(function (u) { add(u); });
     src.forEach(function (u) {
       if (typeof u === 'string') add(u);
       else if (u && typeof u === 'object') add(u.name || u.unit, u.cidr || u.net || u.network, u.gw || u.gateway);
     });
+    // 兜底：万一列表是空的，至少给一个可选单位，别让下拉框空着
+    if (!names.length) CFG.units.forEach(function (u) { add(u); });
     return { names: names, meta: meta };
   }
 
@@ -1291,9 +1296,9 @@
 
   // ================= 设置 =================
   function openSettings() {
-    // 令牌区默认隐藏，只用来管单位
+    // 令牌区默认隐藏，只用来管单位；单位带着网段/网关一起回显，不能只回显名字
     if ($('tokenBlock')) $('tokenBlock').hidden = true;
-    $('unitsInput').value = state.units.join('\n');
+    $('unitsInput').value = unitsToText();
     $('overlay').classList.add('show');
   }
   function closeSettings() { $('overlay').classList.remove('show'); }
@@ -1326,8 +1331,8 @@
       if (uniq.indexOf(name) < 0) uniq.push(name);
       if (cidr || gw) meta[name] = { cidr: cidr, gw: gw };
     });
-    if (bad.length) { toast('格式不对：' + bad.join('、') + '。示例：湖州农垦 192.168.110.0/24 192.168.110.1', true); return; }
-    if (!uniq.length) { toast('至少保留一个单位', true); return; }
+    if (bad.length) { toast('格式不对：' + bad.join('、') + '。示例：城东厂区 192.168.3.0/24 192.168.3.254', true); return; }
+    if (!uniq.length) { toast('至少留一个单位（名字可以随便改，不能全删空）', true); return; }
 
     // 已被记录使用的单位不能悄悄消失，否则那些记录就没法在筛选里选到
     var used = {};

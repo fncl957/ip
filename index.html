@@ -39,7 +39,7 @@
     position:sticky;top:0;z-index:20;
   }
   .topbar-inner{
-    max-width:1000px;margin:0 auto;padding:14px 20px;
+    max-width:1120px;margin:0 auto;padding:14px 20px;
     display:flex;align-items:center;gap:12px;flex-wrap:wrap;
   }
   .logo{
@@ -71,7 +71,7 @@
   .btn.danger:hover{background:#fdf2f1}
 
   /* ---------- 布局 ---------- */
-  main{max-width:1000px;margin:18px auto;padding:0 20px;display:flex;flex-direction:column;gap:16px}
+  main{max-width:1120px;margin:18px auto;padding:0 20px;display:flex;flex-direction:column;gap:16px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:20px;min-width:0}
 
   /* ---------- 当前 IP ---------- */
@@ -141,6 +141,12 @@
     background:#eef3ff;color:#31538f;border:1px solid #dde7fb;
   }
   td.time{color:var(--muted);font-size:12.5px;white-space:nowrap}
+  td.time .by{display:block;color:#98a2b3;font-size:11.5px;margin-top:1px}
+  td.hm{white-space:nowrap}
+  td.hm .m{display:block;font-size:11.5px;color:#8a94a6;letter-spacing:.2px}
+  td.host{font-size:12.5px;white-space:nowrap}
+  td.usr{white-space:nowrap}
+  .auto-tag{font-size:11px;font-weight:400;color:#98a2b3;margin-left:2px}
   td.ops{text-align:right;white-space:nowrap}
   .tag{
     display:inline-block;font-size:11px;padding:0 6px;border-radius:5px;margin-left:6px;
@@ -154,7 +160,7 @@
     border-top:1px solid var(--line);backdrop-filter:blur(6px);
     font-size:12px;color:var(--muted);z-index:15;
   }
-  .statusbar-inner{max-width:1000px;margin:0 auto;padding:9px 20px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+  .statusbar-inner{max-width:1120px;margin:0 auto;padding:9px 20px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
   .statusbar .sep{color:#cfd6e2}
   .pill{display:inline-flex;align-items:center;gap:5px}
   .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block}
@@ -259,6 +265,14 @@
           <span class="field-label">设备 / 位置备注</span>
           <input id="noteInput" placeholder="如：财务办公室-01" autocomplete="off">
         </label>
+        <label>
+          <span class="field-label">主机名 <span class="auto-tag">自动</span></span>
+          <input id="hostInput" placeholder="如：CW-FIN-01" autocomplete="off" spellcheck="false">
+        </label>
+        <label>
+          <span class="field-label">MAC 地址 <span class="auto-tag">自动</span></span>
+          <input id="macInput" placeholder="如：A4-B1-C1-12-34-56" autocomplete="off" spellcheck="false">
+        </label>
       </div>
     </div>
 
@@ -282,13 +296,14 @@
       <table>
         <thead>
           <tr>
-            <th style="width:108px">单位</th>
-            <th style="width:138px">IP 地址</th>
-            <th style="width:100px">使用人</th>
-            <th style="width:96px">部门</th>
+            <th style="width:92px">单位</th>
+            <th style="width:128px">IP 地址</th>
+            <th style="width:96px">使用人</th>
+            <th style="width:80px">部门</th>
+            <th style="width:150px">主机名 / MAC</th>
             <th>备注</th>
-            <th style="width:138px">更新时间</th>
-            <th style="width:122px"></th>
+            <th style="width:136px">最后更新</th>
+            <th style="width:126px"></th>
           </tr>
         </thead>
         <tbody id="tbody"></tbody>
@@ -364,11 +379,13 @@
   var LS_UNIT = 'ipPanel.unit';
 
   var state = {
-    records: [],      // [{unit,ip,user,dept,note,updated}]
+    records: [],      // [{unit,ip,user,dept,note,mac,host,by,updated}]
     units: CFG.units.slice(),
     sha: null,
     token: '',
     currentIp: '',
+    currentMac: '',
+    currentHost: '',
     unit: '',
     editingKey: null, // 正在编辑的原始记录（unit|ip）
     loading: false
@@ -443,6 +460,23 @@
   // ================= 数据规范化 =================
   // 兼容三种形态：{"records":[...]} / [...] / {"192.168.1.5":"张三"}
   function recordKey(r) { return r.unit + '|' + r.ip; }
+  // MAC 统一成 AA-BB-CC-DD-EE-FF；比较时只留十六进制，容忍 : / - / 大小写 / 空格
+  function normMac(s) {
+    var hex = String(s == null ? '' : s).toUpperCase().replace(/[^0-9A-F]/g, '');
+    if (hex.length !== 12) return '';
+    return hex.replace(/(..)(?=.)/g, '$1-');
+  }
+  function macKey(s) { return String(s == null ? '' : s).toUpperCase().replace(/[^0-9A-F]/g, ''); }
+  // 找"这台机器"的记录：先按 MAC 认机器（IP 变了也认得），没有再按 IP
+  function findMine(list, ip, mac) {
+    var mk = macKey(mac);
+    if (mk) {
+      var byMac = list.filter(function (r) { return r.unit === state.unit && macKey(r.mac) === mk; })[0];
+      if (byMac) return byMac;
+    }
+    if (!ip) return null;
+    return list.filter(function (r) { return r.unit === state.unit && r.ip === ip; })[0] || null;
+  }
   function normalizeUnits(raw) {
     var out = CFG.units.slice();
     var src = (raw && Array.isArray(raw.units)) ? raw.units : [];
@@ -473,6 +507,9 @@
         user: String(r.user || r.name || r.owner || r['使用人'] || '').trim(),
         dept: String(r.dept || r.department || r['部门'] || '').trim(),
         note: String(r.note || r.remark || r['备注'] || '').trim(),
+        mac: normMac(r.mac || r.MAC || r['MAC地址'] || ''),
+        host: String(r.host || r.hostname || r['主机名'] || '').trim(),
+        by: String(r.by || r['修改人'] || '').trim(),
         updated: String(r.updated || r.time || '').trim()
       };
     });
@@ -586,20 +623,27 @@
     var list = sorted(state.records).filter(function (r) {
       if (fu && r.unit !== fu) return false;
       if (!kw) return true;
-      return (r.unit + ' ' + r.ip + ' ' + r.user + ' ' + r.dept + ' ' + r.note).toLowerCase().indexOf(kw) >= 0;
+      return (r.unit + ' ' + r.ip + ' ' + r.user + ' ' + r.dept + ' ' + r.note + ' ' + r.mac + ' ' + r.host).toLowerCase().indexOf(kw) >= 0;
     });
     var tbody = $('tbody');
     var html = '';
     list.forEach(function (r) {
-      var mine = state.currentIp && r.ip === state.currentIp && r.unit === state.unit;
+      var mine = r.unit === state.unit && (
+        (state.currentMac && macKey(r.mac) && macKey(r.mac) === macKey(state.currentMac)) ||
+        (state.currentIp && r.ip === state.currentIp)
+      );
       var attrs = ' data-unit="' + escapeHtml(r.unit) + '" data-ip="' + escapeHtml(r.ip) + '"';
+      var none = '<span style="color:#b0b8c7">—</span>';
       html += '<tr class="' + (mine ? 'mine' : '') + '"' + attrs + '>' +
         '<td class="unit"><span class="u">' + escapeHtml(r.unit) + '</span></td>' +
         '<td class="ip">' + escapeHtml(r.ip) + (mine ? '<span class="tag">本机</span>' : '') + '</td>' +
-        '<td>' + (escapeHtml(r.user) || '<span style="color:#b0b8c7">—</span>') + '</td>' +
-        '<td>' + (escapeHtml(r.dept) || '<span style="color:#b0b8c7">—</span>') + '</td>' +
-        '<td>' + (escapeHtml(r.note) || '<span style="color:#b0b8c7">—</span>') + '</td>' +
-        '<td class="time">' + (escapeHtml(r.updated) || '—') + '</td>' +
+        '<td class="usr">' + (escapeHtml(r.user) || none) + '</td>' +
+        '<td>' + (escapeHtml(r.dept) || none) + '</td>' +
+        '<td class="hm">' + (escapeHtml(r.host) || none) +
+          (r.mac ? '<span class="m">' + escapeHtml(r.mac) + '</span>' : '') + '</td>' +
+        '<td>' + (escapeHtml(r.note) || none) + '</td>' +
+        '<td class="time">' + (escapeHtml(r.updated) || '—') +
+          (r.by ? '<span class="by">' + escapeHtml(r.by) + ' 修改</span>' : '') + '</td>' +
         '<td class="ops">' +
           '<button class="btn link mini" data-act="copy"' + attrs + '>复制</button>' +
           '<button class="btn link mini" data-act="edit"' + attrs + '>编辑</button>' +
@@ -649,24 +693,38 @@
       : '写入：只读（点右上角「设置」）';
   }
 
-  function fillFormFrom(rec) {
+  function fillFormFrom(rec, keepMachine) {
     $('userInput').value = rec ? rec.user : '';
     $('deptInput').value = rec ? rec.dept : '';
     $('noteInput').value = rec ? rec.note : '';
+    if (keepMachine) {
+      // 记录不是这台机器的：MAC / 主机名保留本机的，不要被别人的记录覆盖
+      $('macInput').value = state.currentMac || (rec && rec.mac) || '';
+      $('hostInput').value = state.currentHost || (rec && rec.host) || '';
+    } else {
+      // 编辑某条记录时用它自己的 MAC；否则用本机检测到的
+      $('macInput').value = rec ? (rec.mac || '') : (state.currentMac || '');
+      $('hostInput').value = rec ? (rec.host || '') : (state.currentHost || '');
+    }
   }
 
-  // ================= 本机 IP 检测 =================
-  function ipFromQuery() {
+  // ================= 本机 IP / MAC / 主机名 =================
+  function machineFromQuery() {
+    var out = { ip: '', mac: '', host: '' };
     try {
-      var v = new URLSearchParams(location.search).get('ip');
-      if (v && isIPv4(v.trim())) return v.trim();
+      var q = new URLSearchParams(location.search);
+      var ip = q.get('ip');
+      if (ip && isIPv4(ip.trim())) out.ip = ip.trim();
+      out.mac = normMac(q.get('mac') || '');
+      out.host = String(q.get('host') || '').trim().slice(0, 40);
     } catch (e) { /* ignore */ }
-    // 本地双击打开时，同目录 myip.js 会写入 window.__MYIP__
-    try {
-      var m = window.__MYIP__;
-      if (m && isIPv4(String(m).trim())) return String(m).trim();
-    } catch (e2) { /* ignore */ }
-    return null;
+    if (!out.ip) {
+      try {
+        var m = window.__MYIP__;
+        if (m && isIPv4(String(m).trim())) out.ip = String(m).trim();
+      } catch (e2) { /* ignore */ }
+    }
+    return out;
   }
 
   // WebRTC：部分浏览器/策略下能拿到真实内网 IP，新版 Chrome/Edge 会返回 mDNS（xxx.local），此时拿不到
@@ -705,19 +763,46 @@
     if (source === 'query') hint.textContent = '已根据链接参数自动填入。若不是这台电脑的 IP，请直接修改。';
     else if (source === 'store') hint.textContent = '沿用这台电脑上次使用的 IP，如已变更请修改。';
     else if (source === 'webrtc') hint.textContent = '已自动识别到本机内网 IP，确认无误即可登记。';
-    else hint.textContent = '这台电脑的 IP 没填好，请手动填写（可双击配套的「获取本机IP并打开.bat」，会自动带上 IP 打开本页）。';
-    // 若该单位下已有这个 IP 的记录，自动带入使用人，方便核对/更新
-    var rec = state.records.filter(function (r) { return r.ip === ip && r.unit === state.unit; })[0];
-    if (rec && !state.editingKey) {
-      fillFormFrom(rec);
-      hint.textContent += ' 该 IP 在「' + rec.unit + '」已登记为「' + rec.user + '」，如需变更请直接修改后点「登记 / 更新」。';
+    else hint.textContent = '这台电脑的 IP 没填好，请手动填写（可双击配套的「打开登记页.bat」，会自动带上 IP 打开本页）。';
+
+    if (!state.editingKey) {
+      var mk = macKey(state.currentMac);
+      // 先按 MAC 认机器：IP 变了也还认得它
+      var mine = mk ? state.records.filter(function (r) {
+        return r.unit === state.unit && macKey(r.mac) === mk;
+      })[0] : null;
+      var byIp = ip ? state.records.filter(function (r) { return r.unit === state.unit && r.ip === ip; })[0] : null;
+
+      if (mine) {
+        fillFormFrom(mine);
+        if (mine.ip !== ip) {
+          hint.className = 'hint warn';
+          hint.textContent = '这台电脑（MAC ' + mine.mac + '）上次登记在 ' + mine.ip + '，现在变成 ' + ip +
+            '。点「登记 / 更新」就会把记录挪到新 IP，不会多出一条。';
+        } else {
+          hint.textContent = '这台电脑在「' + mine.unit + '」已登记为「' + mine.user + '」，改完点「登记 / 更新」。';
+        }
+      } else if (byIp) {
+        fillFormFrom(byIp, true);
+        hint.className = 'hint warn';
+        hint.textContent = '注意：' + ip + ' 现在登记的是「' + byIp.user + '」' +
+          (byIp.mac ? '（MAC ' + byIp.mac + '）' : '') + '。如果是换机或改派，确认后点「登记 / 更新」即可覆盖。';
+      } else {
+        // 这台机器还没有记录：把 bat 带过来的 MAC / 主机名填进表单
+        $('macInput').value = state.currentMac || '';
+        $('hostInput').value = state.currentHost || '';
+      }
     }
     render();
   }
 
   function autoDetect() {
-    var q = ipFromQuery();
-    if (q) { localStorage.setItem(LS_LASTIP, q); return setIp(q, 'query'); }
+    var q = machineFromQuery();
+    state.currentMac = q.mac || '';
+    state.currentHost = q.host || '';
+    if (!state.currentHost) state.currentHost = localStorage.getItem('ipPanel.host') || '';
+    else localStorage.setItem('ipPanel.host', state.currentHost);
+    if (q.ip) { localStorage.setItem(LS_LASTIP, q.ip); return setIp(q.ip, 'query'); }
     $('ipHint').textContent = '正在检测本机内网 IP…';
     detectViaWebRTC().then(function (ip) {
       if (ip) { localStorage.setItem(LS_LASTIP, ip); return setIp(ip, 'webrtc'); }
@@ -741,8 +826,24 @@
       renderStatus(true, false);
       // 当前 IP 有记录时刷新表单
       if (state.currentIp && !state.editingKey) {
-        var rec = state.records.filter(function (r) { return r.ip === state.currentIp && r.unit === state.unit; })[0];
-        if (rec) { fillFormFrom(rec); $('ipHint').className = 'hint'; $('ipHint').textContent = '这台电脑（' + rec.ip + '）在「' + rec.unit + '」已登记为「' + rec.user + '」。'; }
+        var mk = macKey(state.currentMac);
+        var mine = mk ? state.records.filter(function (r) {
+          return r.unit === state.unit && macKey(r.mac) === mk;
+        })[0] : null;
+        var byIp = state.records.filter(function (r) {
+          return r.unit === state.unit && r.ip === state.currentIp;
+        })[0];
+        if (mine) {
+          fillFormFrom(mine);
+          $('ipHint').className = 'hint';
+          $('ipHint').textContent = '这台电脑（' + mine.ip + '）在「' + mine.unit + '」已登记为「' + mine.user + '」。';
+        } else if (byIp) {
+          // IP 撞车但不是同一台机器：只带出人名方便核对，MAC 保留本机的
+          fillFormFrom(byIp, true);
+          $('ipHint').className = 'hint warn';
+          $('ipHint').textContent = '这个 IP 现在登记的是「' + byIp.user + '」' +
+            (byIp.mac ? '（MAC ' + byIp.mac + '）' : '') + '，与本机不同。确认要接管就点「登记 / 更新」。';
+        }
       }
     }).catch(function (err) {
       renderStatus(false, true);
@@ -759,9 +860,13 @@
     var user = ($('userInput').value || '').trim();
     var dept = ($('deptInput').value || '').trim();
     var note = ($('noteInput').value || '').trim();
+    var macRaw = ($('macInput').value || '').trim();
+    var mac = normMac(macRaw);
+    var host = ($('hostInput').value || '').trim();
 
     if (!unit) { setMsg('请选择单位', 'err'); $('unitSelect').focus(); return; }
     if (!isIPv4(ip)) { setMsg('IP 格式不对，示例：192.168.1.100', 'err'); $('ipInput').focus(); return; }
+    if (macRaw && !mac) { setMsg('MAC 格式不对，示例：A4-B1-C1-12-34-56（也可以留空）', 'err'); $('macInput').focus(); return; }
     if (!user) { setMsg('请填写使用人姓名', 'err'); $('userInput').focus(); return; }
     if (!state.token) {
       setMsg('还没有配置写入令牌，点右上角「设置」填入后才能保存', 'err');
@@ -771,12 +876,34 @@
 
     var original = state.editingKey;   // 形如 "湖州农垦|192.168.1.5"
     var newKey = unit + '|' + ip;
+
+    // 冲突检查 1：这个 IP 原本登记的是另一台机器
+    var owner = state.records.filter(function (r) { return r.unit === unit && r.ip === ip; })[0];
+    if (owner && mac && owner.mac && macKey(owner.mac) !== macKey(mac)) {
+      if (!confirm('「' + unit + '」的 ' + ip + ' 现在登记的是「' + owner.user + '」（MAC ' + owner.mac + '）。\n\n' +
+        '你现在要把它改成「' + user + '」（MAC ' + mac + '）。确认覆盖吗？')) return;
+    }
+    // 冲突检查 2：这台机器（MAC 相同）之前登记在别的 IP
+    var moved = mac ? state.records.filter(function (r) {
+      return r.unit === unit && macKey(r.mac) === macKey(mac) && r.ip !== ip;
+    })[0] : null;
+    if (moved) {
+      if (!confirm('这台电脑（MAC ' + mac + '）之前登记在 ' + moved.ip + '（使用人 ' + moved.user + '）。\n\n' +
+        '确认把它挪到 ' + ip + ' 吗？旧记录会被删除，不会留两条。')) return;
+    }
+
     var btn = $('btnSave');
     btn.disabled = true;
     setMsg('正在写入仓库…');
 
     mutate(function (list) {
       var stamp = nowText();
+      // 同一台机器（MAC 相同）在别的 IP 上的旧记录：直接并入新 IP
+      if (mac) {
+        list = list.filter(function (r) {
+          return !(r.unit === unit && macKey(r.mac) === macKey(mac) && r.ip !== ip);
+        });
+      }
       var hit = false;
       // 编辑时改了单位或 IP：先删掉旧记录
       if (original && original !== newKey) {
@@ -785,13 +912,13 @@
       list = list.map(function (r) {
         if (r.unit === unit && r.ip === ip) {
           hit = true;
-          return { unit: unit, ip: ip, user: user, dept: dept, note: note, updated: stamp };
+          return { unit: unit, ip: ip, user: user, dept: dept, note: note, mac: mac, host: host, by: user, updated: stamp };
         }
         return r;
       });
-      if (!hit) list.push({ unit: unit, ip: ip, user: user, dept: dept, note: note, updated: stamp });
+      if (!hit) list.push({ unit: unit, ip: ip, user: user, dept: dept, note: note, mac: mac, host: host, by: user, updated: stamp });
       return sorted(list);
-    }, '更新 IP 登记：' + unit + ' / ' + ip + ' → ' + user).then(function () {
+    }, '[' + user + '] 登记 ' + unit + ' / ' + ip + (mac ? '（' + mac + '）' : '') + (moved ? '，原 ' + moved.ip : '')).then(function () {
       btn.disabled = false;
       state.editingKey = null;
       $('btnCancelEdit').style.display = 'none';
@@ -869,8 +996,10 @@
 
   function exportCsv() {
     if (!state.records.length) { toast('没有数据可导出'); return; }
-    var rows = [['单位', 'IP', '使用人', '部门', '备注', '更新时间']];
-    sorted(state.records).forEach(function (r) { rows.push([r.unit, r.ip, r.user, r.dept, r.note, r.updated]); });
+    var rows = [['单位', 'IP', '使用人', '部门', '主机名', 'MAC地址', '备注', '更新时间', '最后修改人']];
+    sorted(state.records).forEach(function (r) {
+      rows.push([r.unit, r.ip, r.user, r.dept, r.host, r.mac, r.note, r.updated, r.by]);
+    });
     var csv = rows.map(function (r) {
       return r.map(function (c) { return '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"'; }).join(',');
     }).join('\r\n');

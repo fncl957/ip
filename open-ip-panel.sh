@@ -37,9 +37,11 @@ if [ -z "$MAC" ]; then
   MAC=$(ifconfig "$IFACE" 2>/dev/null | awk '/ether/{print $2; exit}')
 fi
 MAC=$(echo "$MAC" | tr 'a-f' 'A-F' | tr ':' '-')
+GW=$(ip route show default dev "$IFACE" 2>/dev/null | awk '{print $3; exit}')
+if [ -z "$GW" ] && ! command -v ip >/dev/null 2>&1; then GW=$(netstat -rn 2>/dev/null | awk '/^default/{print $2; exit}'); fi   # macOS only
 HOST=$(hostname 2>/dev/null)
 
-URL="${PAGE_URL}?ip=${IP}&mac=${MAC}&host=${HOST}"
+URL="${PAGE_URL}?ip=${IP}&mac=${MAC}&host=${HOST}&gw=${GW}"
 
 if [ "$1" = "--dry" ]; then
   echo "$URL"
@@ -49,6 +51,7 @@ fi
 echo "interface : $IFACE"
 echo "IP        : $IP"
 echo "MAC       : $MAC"
+echo "gateway   : $GW"
 echo "hostname  : $HOST"
 echo "URL       : $URL"
 echo ""

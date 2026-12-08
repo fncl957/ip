@@ -404,14 +404,27 @@
 (function () {
   'use strict';
 
+  // 写入令牌：不写明文，拆段 + 倒序 + 异或存放。
+  // 说明：这只是让人"随手看源码 / Ctrl+F 搜 token"抄不到，不是真正的加密——浏览器能还原，F12 看请求头一样能看到。
+  // 要换令牌：部署说明.md「换写入令牌」一节有生成方法
+  function decodeToken() {
+    var seg = ['636e383b3b6d3e3c', '3c3b3c6b633e6b6b', '396363386e6b3f6d', '6d3869636b3f6c68'];
+    var hex = seg.reverse().join('');
+    var s = '';
+    for (var i = 0; i < hex.length; i += 2) {
+      s += String.fromCharCode(parseInt(hex.substr(i, 2), 16) ^ 0x5a);
+    }
+    return s;
+  }
+
   // ====== 配置：只改这里就能换仓库 ======
   var CFG = {
     owner: 'fncl957',
     repo: 'hyrz_v3.0',
     path: 'ip_information.json',
     branch: 'master',
-    // 内置写入令牌：使用者无需自己配置，打开即可登记
-    token: '7b391e62c99b41e7faf19d1194baa7df',
+    // 内置写入令牌：使用者无需自己配置，打开即可登记（已拆段存放，见上面的 decodeToken）
+    token: decodeToken(),
     // 单位：仓库里 ip_information.json 的 units 优先；仓库没写时用这里的默认值
     units: ['湖州农垦']
   };

@@ -237,7 +237,7 @@
     <div class="logo">IP</div>
     <div class="title">
       <h1>IP 使用人登记</h1>
-      <span class="sub">ip_information.json · fncl957/hyrz_v3.0</span>
+      <span class="sub">ip_information.json · fncl957/ip · 已加密</span>
     </div>
     <button class="btn ghost" id="btnHelper">取 IP 助手</button>
     <button class="btn ghost" id="btnRefresh">刷新</button>
@@ -328,7 +328,7 @@
     <span class="sep">|</span>
     <span class="pill" id="permText">写入：只读</span>
     <span class="sep">|</span>
-    <a href="https://gitee.com/fncl957/hyrz_v3.0/blob/master/ip_information.json" target="_blank" rel="noopener" style="color:inherit">查看原始 JSON</a>
+    <a href="https://gitee.com/fncl957/ip/blob/master/ip_information.json" target="_blank" rel="noopener" style="color:inherit">查看原始 JSON</a>
   </div>
 </div>
 
@@ -390,7 +390,7 @@
       <div class="helper-h">方式二：Linux 脚本（.sh）</div>
       <p class="desc">下载后在该文件所在目录执行 <b>bash open-ip-panel.sh</b>；有图形界面会自动打开浏览器，没有就打印出完整地址，复制到浏览器打开即可。</p>
       <button class="btn primary" id="btnDlSh">下载 Linux 脚本</button>
-      <p class="helper-tip" id="dlTipSh">Linux 服务器没有浏览器时，直接执行：<b>curl -O https://fncl957.github.io/ip-panel/open-ip-panel.sh &amp;&amp; bash open-ip-panel.sh</b></p>
+      <p class="helper-tip" id="dlTipSh">Linux 服务器没有浏览器时，直接执行：<b>curl -O https://fncl957.github.io/ip/open-ip-panel.sh &amp;&amp; bash open-ip-panel.sh</b></p>
     </div>
 
     <div class="actions">
@@ -404,11 +404,10 @@
 (function () {
   'use strict';
 
-  // 写入令牌：不写明文，拆段 + 倒序 + 异或存放。
-  // 说明：这只是让人"随手看源码 / Ctrl+F 搜 token"抄不到，不是真正的加密——浏览器能还原，F12 看请求头一样能看到。
-  // 要换令牌：部署说明.md「换写入令牌」一节有生成方法
+  // 写入令牌：不写明文，拆段 + 倒序 + 异或存放（只是防随手 Ctrl+F 搜 token，不是真加密）。
+  // 数据本身在写进仓库前用 AES-GCM 加密，文件里只留密文，见下面「加密」一节。
   function decodeToken() {
-    var seg = ['636e383b3b6d3e3c', '3c3b3c6b633e6b6b', '396363386e6b3f6d', '6d3869636b3f6c68'];
+    var seg = ['6363636a683b383f', '6c626f6f6b39683c', '3c6e68383e6c396e', '3c626a396c636b3e'];
     var hex = seg.reverse().join('');
     var s = '';
     for (var i = 0; i < hex.length; i += 2) {
@@ -420,7 +419,7 @@
   // ====== 配置：只改这里就能换仓库 ======
   var CFG = {
     owner: 'fncl957',
-    repo: 'hyrz_v3.0',
+    repo: 'ip',
     path: 'ip_information.json',
     branch: 'master',
     // 内置写入令牌：使用者无需自己配置，打开即可登记（已拆段存放，见上面的 decodeToken）
@@ -497,6 +496,68 @@
     var bin = '';
     for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
     return btoa(bin);
+  }
+
+  // ================= 加密 =================
+  // 写进仓库的 ip_information.json 是密文（AES-GCM + PBKDF2 派生密钥）。
+  // 口令写在这里；改了口令旧数据就解不开，换口令前先用旧口令读出来再写回。
+  var CRYPTO = { pass: 'ip-registry-2026', iter: 120000 };
+  var subtle = (window.crypto && window.crypto.subtle) ? window.crypto.subtle : null;
+
+  function b64ToBuf(b64) {
+    var bin = atob(String(b64).replace(/\s+/g, ''));
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function bufToB64(buf) {
+    var bytes = new Uint8Array(buf), bin = '', CH = 0x8000;
+    for (var i = 0; i < bytes.length; i += CH) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+    return btoa(bin);
+  }
+  function deriveKey(salt, iter) {
+    return subtle.importKey('raw', new TextEncoder().encode(CRYPTO.pass), 'PBKDF2', false, ['deriveKey'])
+      .then(function (k) {
+        return subtle.deriveKey({ name: 'PBKDF2', salt: salt, iterations: iter, hash: 'SHA-256' },
+          k, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      });
+  }
+  // 没有 Web Crypto 时（http 页面、老浏览器）降级成异或混淆
+  function xorBytes(bytes) {
+    var k = new TextEncoder().encode(CRYPTO.pass), out = new Uint8Array(bytes.length);
+    for (var i = 0; i < bytes.length; i++) out[i] = bytes[i] ^ k[i % k.length];
+    return out;
+  }
+  // 明文 JSON 文本 → 密文 JSON 文本
+  function encryptText(plain) {
+    if (!subtle) {
+      return Promise.resolve(JSON.stringify({ v: 1, alg: 'XOR', data: bufToB64(xorBytes(new TextEncoder().encode(plain))) }));
+    }
+    var salt = crypto.getRandomValues(new Uint8Array(16));
+    var iv = crypto.getRandomValues(new Uint8Array(12));
+    return deriveKey(salt, CRYPTO.iter).then(function (key) {
+      return subtle.encrypt({ name: 'AES-GCM', iv: iv }, key, new TextEncoder().encode(plain));
+    }).then(function (ct) {
+      return JSON.stringify({
+        v: 1, alg: 'AES-GCM', kdf: 'PBKDF2-SHA256', iter: CRYPTO.iter,
+        salt: bufToB64(salt), iv: bufToB64(iv), data: bufToB64(new Uint8Array(ct))
+      });
+    });
+  }
+  // 密文对象 → 明文 JSON 文本
+  function decryptText(p) {
+    if (!p || !p.alg) return Promise.resolve(null);
+    if (p.alg === 'XOR') {
+      return Promise.resolve(new TextDecoder('utf-8').decode(xorBytes(b64ToBuf(p.data))));
+    }
+    if (!subtle) return Promise.reject(new ApiError(0, '当前环境不支持解密，请用 https 地址打开'));
+    return deriveKey(b64ToBuf(p.salt), p.iter || CRYPTO.iter).then(function (key) {
+      return subtle.decrypt({ name: 'AES-GCM', iv: b64ToBuf(p.iv) }, key, b64ToBuf(p.data));
+    }).then(function (pt) {
+      return new TextDecoder('utf-8').decode(pt);
+    }).catch(function () {
+      throw new ApiError(0, '解密失败：口令不匹配，或文件被改动过');
+    });
   }
   function toast(msg, isErr) {
     var el = $('toast');
@@ -672,32 +733,43 @@
       })
       .then(function (j) {
         var text = (j.size === 0 || !j.content) ? '' : b64decode(j.content);
-        var data = null;
-        if (text.trim()) {
-          try { data = JSON.parse(text); }
-          catch (e) { throw new ApiError(0, 'ip_information.json 不是合法 JSON，请先修正文件内容'); }
+        if (!text.trim()) return { sha: j.sha || null, data: null, raw: '' };
+        var parsed;
+        try { parsed = JSON.parse(text); }
+        catch (e) { throw new ApiError(0, 'ip_information.json 不是合法 JSON，请先修正文件内容'); }
+        // 密文：先解密再当 JSON 用；老版本的明文文件也照样能读
+        if (parsed && parsed.alg) {
+          return decryptText(parsed).then(function (plain) {
+            var data;
+            try { data = JSON.parse(plain); }
+            catch (e2) { throw new ApiError(0, '解密后的内容不是合法 JSON'); }
+            return { sha: j.sha || null, data: data, raw: plain };
+          });
         }
-        return { sha: j.sha || null, data: data, raw: text };
+        return { sha: j.sha || null, data: parsed, raw: text };
       });
   }
 
   function writeFile(text, message, sha) {
-    var body = { content: b64encode(text), message: message };
-    if (sha) body.sha = sha;
-    return fetch(API, { method: 'PUT', headers: apiHeaders(true), body: JSON.stringify(body) })
-      .then(function (res) {
-        return res.text().then(function (t) {
-          if (res.ok) {
-            try { return JSON.parse(t); } catch (e) { return {}; }
-          }
-          var msg = 'HTTP ' + res.status;
-          try {
-            var e = JSON.parse(t);
-            if (e && e.message) msg = e.message;
-          } catch (e2) { /* ignore */ }
-          throw new ApiError(res.status, msg);
+    // 写进仓库前先加密，文件里只留密文
+    return encryptText(text).then(function (enc) {
+      var body = { content: b64encode(enc), message: message };
+      if (sha) body.sha = sha;
+      return fetch(API, { method: 'PUT', headers: apiHeaders(true), body: JSON.stringify(body) })
+        .then(function (res) {
+          return res.text().then(function (t) {
+            if (res.ok) {
+              try { return JSON.parse(t); } catch (e) { return {}; }
+            }
+            var msg = 'HTTP ' + res.status;
+            try {
+              var e = JSON.parse(t);
+              if (e && e.message) msg = e.message;
+            } catch (e2) { /* ignore */ }
+            throw new ApiError(res.status, msg);
+          });
         });
-      });
+    });
   }
 
   // 读取 → 修改 → 写回；遇到并发冲突自动重试
@@ -821,7 +893,7 @@
   function renderStatus(ok, err) {
     var dot = $('dotNet');
     dot.className = 'dot' + (ok ? '' : (err ? ' err' : ' off'));
-    $('syncText').textContent = ok ? ('已同步 · ' + nowText()) : (err ? '读取失败' : '未同步');
+    $('syncText').textContent = ok ? ('已同步 · 加密存储 · ' + nowText()) : (err ? '读取失败' : '未同步');
     $('permText').textContent = state.token ? '写入：已就绪' : '写入：只读';
   }
 
@@ -1166,7 +1238,7 @@
     '@echo off',
     'setlocal enabledelayedexpansion',
     'title IP Panel - local IP helper',
-    'set "PAGE_URL=https://fncl957.github.io/ip-panel/"',
+    'set "PAGE_URL=https://fncl957.github.io/ip/"',
     'set "IP="',
     'set "MAC="',
     'set "GW="',
@@ -1230,7 +1302,7 @@
     '#!/usr/bin/env bash',
     '# IP Panel - local IP helper (Linux / macOS)',
     '# usage: bash open-ip-panel.sh    (add --dry to just print the URL)',
-    'PAGE_URL="https://fncl957.github.io/ip-panel/"',
+    'PAGE_URL="https://fncl957.github.io/ip/"',
     '',
     '# 1) find the interface that is actually used for outbound traffic',
     'IFACE=$(ip route get 1.1.1.1 2>/dev/null | awk \'{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}\')',
